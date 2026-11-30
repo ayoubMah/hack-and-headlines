@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,14 +21,9 @@ import (
 var telegramToken = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
 
 func deliverTelegram(outputPath string, report digest) error {
-	token := os.Getenv("TECH_DIGEST_TELEGRAM_TOKEN")
-	chat := os.Getenv("TECH_DIGEST_TELEGRAM_CHAT_ID")
-	if token == "" && chat == "" {
-		return nil
-	}
-	id, err := strconv.ParseInt(chat, 10, 64)
-	if err != nil || id <= 0 || !telegramToken.MatchString(token) {
-		return errors.New("Telegram delivery requires a bot token and a positive private chat ID")
+	token, id, err := telegramCredentials()
+	if err != nil || token == "" {
+		return err
 	}
 	if outputPath == "-" {
 		return errors.New("Telegram delivery requires -out with a file path")
@@ -36,6 +32,19 @@ func deliverTelegram(outputPath string, report digest) error {
 	return sendTelegramOnce(directory, report, func(message string) error {
 		return sendTelegram(token, id, message)
 	})
+}
+
+func telegramCredentials() (string, int64, error) {
+	token := os.Getenv("TECH_DIGEST_TELEGRAM_TOKEN")
+	chat := os.Getenv("TECH_DIGEST_TELEGRAM_CHAT_ID")
+	if token == "" && chat == "" {
+		return "", 0, nil
+	}
+	id, err := strconv.ParseInt(chat, 10, 64)
+	if err != nil || id <= 0 || !telegramToken.MatchString(token) {
+		return "", 0, errors.New("Telegram requires a bot token and a positive private chat ID")
+	}
+	return token, id, nil
 }
 
 func sendTelegramOnce(directory string, report digest, send func(string) error) error {
@@ -60,36 +69,61 @@ func sendTelegramOnce(directory string, report digest, send func(string) error) 
 }
 
 func sendTelegram(token string, chatID int64, message string) error {
-	payload, err := json.Marshal(map[string]any{
+	api := newTelegramAPI(token, 10*time.Second)
+	return api.call(context.Background(), "sendMessage", map[string]any{
 		"chat_id":              chatID,
 		"text":                 message,
 		"parse_mode":           "HTML",
 		"disable_notification": true,
 		"link_preview_options": map[string]bool{"is_disabled": true},
-	})
-	if err != nil {
-		return err
-	}
-	client := http.Client{
-		Timeout: 10 * time.Second,
+	}, nil)
+}
+
+type telegramAPI struct {
+	token  string
+	client *http.Client
+}
+
+func newTelegramAPI(token string, timeout time.Duration) telegramAPI {
+	return telegramAPI{token, &http.Client{
+		Timeout: timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
+	}}
+}
+
+func (api telegramAPI) call(ctx context.Context, method string, body any, output any) error {
+	if body == nil {
+		body = map[string]any{}
 	}
-	response, err := client.Post("https://api.telegram.org/bot"+token+"/sendMessage", "application/json", bytes.NewReader(payload))
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.telegram.org/bot"+api.token+"/"+method, bytes.NewReader(payload))
+	if err != nil {
+		return fmt.Errorf("could not create Telegram %s request", method)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := api.client.Do(request)
 	if err != nil {
 		// HTTP client errors may include the full URL, which contains the bot token.
-		return errors.New("Telegram sendMessage request failed")
+		return fmt.Errorf("Telegram %s request failed", method)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("Telegram sendMessage returned HTTP %d", response.StatusCode)
+		return fmt.Errorf("Telegram %s returned HTTP %d", method, response.StatusCode)
 	}
 	var result struct {
-		OK bool `json:"ok"`
+		OK     bool            `json:"ok"`
+		Result json.RawMessage `json:"result"`
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 256<<10)).Decode(&result); err != nil || !result.OK {
-		return errors.New("Telegram did not confirm delivery")
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result); err != nil || !result.OK {
+		return fmt.Errorf("Telegram did not confirm %s", method)
+	}
+	if output != nil && json.Unmarshal(result.Result, output) != nil {
+		return fmt.Errorf("invalid Telegram %s response", method)
 	}
 	return nil
 }
@@ -127,6 +161,25 @@ func (report digest) telegram(history *telegramHistory) string {
 	report.writeTelegramEvents(&output, history, shown, "Elsewhere in Europe", 2, firstEdition, report.europeHackathons, report.europeConferences)
 	if len(shown) == 0 {
 		output.WriteString("\nNo new or rescheduled events in the available feeds.\n")
+	}
+	if history.Creators == nil {
+		history.Creators = make(map[string]time.Time)
+	}
+	creatorCount := 0
+	for _, post := range report.creators {
+		key := normalizeLink(post.Link)
+		if _, sent := history.Creators[key]; sent {
+			continue
+		}
+		if creatorCount == 0 {
+			output.WriteString("\n<b>People you follow</b>\n")
+		}
+		fmt.Fprintf(&output, "• %s · %s\n", telegramLink(entry{title: post.Title, link: post.Link}), html.EscapeString(excerpt(post.Creator, 45)))
+		history.Creators[key] = report.now
+		creatorCount++
+		if creatorCount == 5 {
+			break
+		}
 	}
 	output.WriteString("\n<b>AI news</b>\n")
 	for _, item := range report.news[:min(3, len(report.news))] {

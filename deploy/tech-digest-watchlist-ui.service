@@ -1,0 +1,13 @@
+[Unit]
+Description=Serve the private creator watchlist form on loopback
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/tech-digest -watchlist-ui -watchlist %h/.config/tech-digest/watchlist.json
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

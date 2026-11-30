@@ -6,7 +6,7 @@ StartLimitBurst=3
 [Service]
 Type=oneshot
 EnvironmentFile=-%h/.config/tech-digest/telegram.env
-ExecStart=%h/.local/bin/tech-digest -out %h/.local/state/tech-digest/latest.md
+ExecStart=%h/.local/bin/tech-digest -out %h/.local/state/tech-digest/latest.md -watchlist %h/.config/tech-digest/watchlist.json
 TimeoutStartSec=45s
 Restart=on-failure
 RestartSec=3min

@@ -1,0 +1,15 @@
+[Unit]
+Description=Manage the private creator watchlist through Telegram
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/tech-digest/telegram.env
+EnvironmentFile=-%h/.config/tech-digest/telegram-manager.env
+ExecStart=%h/.local/bin/tech-digest -manage-creators -out %h/.local/state/tech-digest/latest.md -watchlist %h/.config/tech-digest/watchlist.json
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

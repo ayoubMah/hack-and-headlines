@@ -32,3 +32,5 @@ systemctl --user start tech-digest.service
 ```
 
 Read the full digest at `~/.local/state/tech-digest/latest.md`. To keep the timer running after you log out, use `loginctl enable-linger "$USER"`.
+
+Follow only the people you choose with the [optional creator watchlist](docs/creator-watchlist.md).

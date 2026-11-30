@@ -12,8 +12,9 @@ import (
 )
 
 type telegramHistory struct {
-	SentOn string               `json:"sent_on"`
-	Events map[string]sentEvent `json:"events"`
+	SentOn   string               `json:"sent_on"`
+	Events   map[string]sentEvent `json:"events"`
+	Creators map[string]time.Time `json:"creator_posts,omitempty"`
 }
 
 type sentEvent struct {
@@ -64,6 +65,11 @@ func (history telegramHistory) save(path string, now time.Time) error {
 	for key, event := range history.Events {
 		if event.SentAt.Before(now.AddDate(0, 0, -180)) {
 			delete(history.Events, key)
+		}
+	}
+	for key, at := range history.Creators {
+		if at.Before(now.AddDate(0, 0, -7)) {
+			delete(history.Creators, key)
 		}
 	}
 	history.SentOn = now.Format(time.DateOnly)

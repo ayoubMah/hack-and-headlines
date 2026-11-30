@@ -1,0 +1,10 @@
+[Unit]
+Description=Collect updates from the creator watchlist
+ConditionPathExists=%h/.config/tech-digest/watchlist.json
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/tech-digest -collect-creators -out %h/.local/state/tech-digest/latest.md -watchlist %h/.config/tech-digest/watchlist.json
+TimeoutStartSec=180s
+UMask=0077
+NoNewPrivileges=yes

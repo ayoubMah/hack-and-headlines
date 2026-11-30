@@ -1,0 +1,9 @@
+.env
+telegram.env
+telegram-manager.env
+watchlist.json
+creator-cache.json
+telegram-history.json
+telegram-sent-date
+telegram-watchlist-offset
+latest.md

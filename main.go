@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,19 +52,54 @@ type digest struct {
 	newsletter                          *entry
 	hackathons                          []entry
 	deadlines                           []deadlineAlert
+	creators                            []creatorPost
 }
 
 func main() {
 	out := flag.String("out", "-", "output Markdown file, or - for stdout")
+	watchlist := flag.String("watchlist", "", "private creator watchlist JSON file")
+	collect := flag.Bool("collect-creators", false, "refresh the creator watchlist without writing the digest or sending Telegram")
+	manage := flag.Bool("manage-creators", false, "manage the private watchlist through Telegram")
+	watchlistUI := flag.Bool("watchlist-ui", false, "serve the private watchlist form on loopback")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		log.Fatal("unexpected arguments")
+	}
+	if (*collect && (*manage || *watchlistUI)) || (*manage && *watchlistUI) {
+		log.Fatal("choose one creator mode")
+	}
+	if *watchlistUI {
+		if *watchlist == "" {
+			log.Fatal("a private watchlist file is required")
+		}
+		if err := serveWatchlist(*watchlist); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if *manage {
+		if *watchlist == "" || *out == "-" {
+			log.Fatal("creator management requires -watchlist and a file path for -out")
+		}
+		if err := manageCreators(*watchlist, *out); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	paris, err := time.LoadLocation("Europe/Paris")
 	if err != nil {
 		log.Fatal(err)
 	}
 	now := time.Now().In(paris)
+	if *collect {
+		if *watchlist == "" || *out == "-" {
+			log.Fatal("creator collection requires -watchlist and a file path for -out")
+		}
+		if err := collectCreators(*watchlist, *out, now); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	results := fetchAll(&http.Client{Timeout: 15 * time.Second}, sources(now))
 	for _, item := range results {
 		if item.err != nil {
@@ -78,6 +114,14 @@ func main() {
 	report.deadlines = deadlines
 	if failed > 0 {
 		log.Printf("registration deadline lookup failed for %d organizer pages", failed)
+	}
+	if *watchlist != "" {
+		posts, err := recentCreatorPosts(*watchlist, *out, now)
+		if err != nil {
+			log.Printf("creator watchlist: %v", err)
+		} else {
+			report.creators = posts
+		}
 	}
 	if err := writeDigest(*out, report.markdown()); err != nil {
 		log.Fatal(err)
@@ -103,26 +147,9 @@ func fetchAll(client *http.Client, sources []source) []result {
 }
 
 func fetch(client *http.Client, feed source) ([]entry, error) {
-	request, err := http.NewRequest(http.MethodGet, feed.url, nil)
+	body, _, err := readFeed(client, feed.url)
 	if err != nil {
 		return nil, err
-	}
-	request.Header.Set("User-Agent", "TechDigest/1.0 (personal digest)")
-	response, err := client.Do(request)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", response.StatusCode)
-	}
-	const maxBytes = 4 << 20
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > maxBytes {
-		return nil, errors.New("feed exceeds 4 MiB")
 	}
 	entries, err := feed.parse(body)
 	for index := range entries {
@@ -132,6 +159,31 @@ func fetch(client *http.Client, feed source) ([]entry, error) {
 		entries[index].source = feed.name
 	}
 	return entries, err
+}
+
+func readFeed(client *http.Client, endpoint string) ([]byte, *url.URL, error) {
+	request, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	request.Header.Set("User-Agent", "TechDigest/1.0 (personal digest)")
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, nil, fmt.Errorf("HTTP %d", response.StatusCode)
+	}
+	const maxBytes = 4 << 20
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(body) > maxBytes {
+		return nil, nil, errors.New("feed exceeds 4 MiB")
+	}
+	return body, response.Request.URL, nil
 }
 
 func buildDigest(now time.Time, results []result) (digest, error) {
@@ -225,6 +277,13 @@ func (report digest) markdown() string {
 	writeEvents(&output, "Other tech events in Paris and Île-de-France", report.parisEvents, zone, 5)
 	writeEvents(&output, "Hackathons elsewhere in Europe", report.europeHackathons, zone, 5)
 	writeEvents(&output, "Tech conferences elsewhere in Europe", report.europeConferences, zone, 5)
+	if len(report.creators) > 0 {
+		output.WriteString("## People you follow\n\n")
+		for _, post := range report.creators[:min(12, len(report.creators))] {
+			fmt.Fprintf(&output, "- [%s](<%s>) · %s\n", markdown(post.Title), post.Link, markdown(post.Creator))
+		}
+		output.WriteByte('\n')
+	}
 	writeNews(&output, report.news, report.newsletter, zone)
 	return output.String()
 }
