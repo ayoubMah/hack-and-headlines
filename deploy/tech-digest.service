@@ -1,0 +1,14 @@
+[Unit]
+Description=Collect tech events and AI news
+StartLimitIntervalSec=30min
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/tech-digest/telegram.env
+ExecStart=%h/.local/bin/tech-digest -out %h/.local/state/tech-digest/latest.md
+TimeoutStartSec=45s
+Restart=on-failure
+RestartSec=3min
+UMask=0077
+NoNewPrivileges=yes

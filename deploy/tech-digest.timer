@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh the tech digest each morning
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 Europe/Paris
+Persistent=true
+
+[Install]
+WantedBy=timers.target
